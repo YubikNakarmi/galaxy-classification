@@ -1,7 +1,11 @@
 from torch import nn
+<<<<<<< Updated upstream
 from typing import Literal
 import torch
 import torch.nn.functional as F
+=======
+import torch
+>>>>>>> Stashed changes
 
 
 QUESTION_SIZES = [3, 2, 2, 2, 4, 2, 3, 7, 3, 3, 6] #questions per the galaxy zoo dataset, used for dirichlet head
@@ -159,4 +163,33 @@ class GalaxyClassifier_ResNet(nn.Module):
         out = self.fc(out)              
         return out
 
+<<<<<<< Updated upstream
    
+=======
+    def default_head(self,x):
+        ''' Default head for the model.'''
+        out = self.avgpool(x)          
+        out = out.flatten(1)            
+        out = self.dropout(out)
+        out = self.fc(out)              
+        return out
+
+    def dirichlet_head(self,x,n_classes):
+        """Dirlchlet head output dirichlet alphas for uncertainty estimation. Trained for voting classification
+        
+        Args:
+            x (torch.Tensor): Input tensor to the head.
+            n_classes (int): Number of classes for the classification task.
+        """
+        self.heads = nn.ModuleList([nn.Linear(2048, n_classes) for _ in range(n_classes)])
+        
+def dirichlet_multinominal_nll_loss(k:torch.Tensor, alpha:torch.Tensor)->torch.Tensor:
+    
+    n= torch.sum(k,dim=-1)#along batch
+    S = torch.sum(alpha,dim=-1)
+
+    l = (torch.lgamma(n+S) - torch.lgamma(S)- 
+         torch.sum(torch.lgamma(k+alpha)- torch.lgamma(alpha),dim=-1) )
+
+    return l
+>>>>>>> Stashed changes

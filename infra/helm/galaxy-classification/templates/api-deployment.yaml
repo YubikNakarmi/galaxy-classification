@@ -17,6 +17,7 @@ spec:
     matchLabels:
       app: fast-api
       tier: backend
+      metrics: enabled
   
   strategy:
     type: RollingUpdate

@@ -4,12 +4,24 @@ import torch
 import os
 from PIL import Image
 import pandas as pd
+from pandas import Series
 from pathlib import Path
-
+from typing import Optional
 from pathlib import Path
+import numpy as np
 
 root = Path(__file__).resolve().parent.parent.parent
 
+def check_existing(img_dir: Path, labels_df: pd.DataFrame)-> Series[bool]:
+    
+    existing = {p.stem for p in img_dir.glob("*.jpg")}
+    valid_mask = labels_df["asset_id"].astype(str).isin(existing)
+    missing_count = int((~valid_mask).sum())
+    
+    if missing_count:
+        logger.warning(f"Dropped {missing_count} rows with missing image files from the dataset.")
+        
+    return valid_mask
 
 
 class GalaxyDataset(Dataset):
@@ -27,6 +39,7 @@ class GalaxyDataset(Dataset):
     std:float
 
     def __init__(self, img_dir, labels_df, transform=None, class_names=CLASS_NAMES):
+        
         if isinstance(img_dir, pd.DataFrame) and isinstance(labels_df, (str, os.PathLike)):
             img_dir, labels_df = labels_df, img_dir
         self.img_dir = img_dir
@@ -121,9 +134,48 @@ class GalaxyDataset(Dataset):
         return self.mean, self.std
 
 class GalaxyDatasetDirichlet(Dataset):
+    
+    def __init__(self, img_dir:str | Path, labels_path: str | Path,col_count:Optional[int] = None ,transform=None):
+        self.img_dir = Path(img_dir)
+        self.labels_path = Path(labels_path)
+        
+        ext  = self.labels_path.suffix.lower()
+        if ext == ".csv":
+            self.labels = pd.read_csv(self.labels_path)
+        elif ext == ".parquet":
+            self.labels = pd.read_parquet(self.labels_path)
+        else:
+            raise ValueError(f"Unsupported file extension: {ext}. Supported extensions are .csv and .parquet.")
+        
+        self.transform = transform
+        valid_mask = check_existing(self.img_dir, self.labels)#check and filter missing asset ids 
+        
+        self.labels = self.labels.loc[valid_mask].reset_index(drop=True)
+        
+        #drop after X(ids) are built
+        self.labels = self.labels.drop(labels="asset_id", axis=1)
+        
+        if col_count is None: 
+             count_cols = self.labels.filter(regex=r"_a\d\d_.*_count$").columns.tolist()
+        
+        #check if col matches the questions
+    
+        assert len(count_cols) == 37, len(count_cols)
+        
+        self.ids = self.labels["asset_id"].astype(str).to_numpy()
+        self.counts = self.labels[count_cols].to_numpy(dtype=np.float32) #using numnpy for labels for faster access
 
-    def Dirichlet_nll_loss(self, input, target, alpha):
-        # Compute the negative log-likelihood loss for Dirichlet distribution
-        log_prob = torch.log(input)
-        loss = -torch.sum(target * log_prob, dim=1) / torch.sum(alpha)
-        return loss.mean()
+    def __len__(self):
+        return len(self.labels)
+    
+    def __getitem__ (self,idx):
+        
+        img_path = os.path.join(self.img_dir, f"{self.ids[idx]}.jpg")
+        image = Image.open(img_path).convert("RGB")
+        
+        if self.transform:
+            image = self.transform(image)
+            
+        return image,torch.from_numpy(self.counts[idx])
+
+ 
