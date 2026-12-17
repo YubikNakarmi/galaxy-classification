@@ -1,5 +1,10 @@
 from torch import nn
+from typing import Literal
+import torch
+import torch.nn.functional as F
 
+
+QUESTION_SIZES = [3, 2, 2, 2, 4, 2, 3, 7, 3, 3, 6] #questions per the galaxy zoo dataset, used for dirichlet head
 class ResidualUnit(nn.Module):
 
     ''' Each residual unit for resent groups.'''
@@ -86,7 +91,7 @@ class GalaxyClassifier_ResNet(nn.Module):
     ''' ResNet architecture for galaxy classification. 
     with modifications to better suit the task and dataset size.'''
 
-    def __init__(self,head:str = "default" ,N=2, k=2, num_classes=5):
+    def __init__(self,head:Literal["default","dirichlet"] = "default" ,N=2, k=2, num_classes=5):
 
         '''
         Args:
@@ -120,46 +125,38 @@ class GalaxyClassifier_ResNet(nn.Module):
         self.avgpool = nn.AdaptiveAvgPool2d(1) # global average pooling to get 1x1 feature map
         self.dropout = nn.Dropout(0.2)
         
-        self.fc      = nn.Linear(2048*k, num_classes) #k = 2
+        feat = 2048*k
+        
+        if head == "default":
+            self.fc = nn.Linear(feat, num_classes)
+        elif head == "dirichlet":
+             self.heads = nn.ModuleList([nn.Linear(feat, q) for q in QUESTION_SIZES])
+        
 
         for m in self.modules():# he initialization to help with convergence 
+            
             if isinstance(m, nn.Conv2d):
                 nn.init.kaiming_normal_(m.weight, mode='fan_out', nonlinearity='relu')
                 
             elif isinstance(m, nn.BatchNorm2d):
                 nn.init.constant_(m.weight, 1)
                 nn.init.constant_(m.bias, 0)
+                
+    def features(self, x):
+        x = self.maxpool1(self.conv1(x))
+        x = self.group5(self.group4(self.group3(self.group2(x))))
+        x = self.relu_final(self.bn_final(x))
+        return self.avgpool(x).flatten(1) 
 
     def forward(self, x):
+        ''' Forward pass of the model. '''
+        f = self.dropout(self.features(x)) # [3,128, 128] input 
         
-        out = self.conv1(x)             # [3,128, 128] input 
-        out = self.maxpool1(out) 
-        out = self.group2(out)         
-        out = self.group3(out)         
-        out = self.group4(out)          
-        out = self.group5(out) 
-        out = self.relu_final(self.bn_final(out))   
-        out = self.avgpool(out)       
-        out = self.avgpool(out)         
-        out = out.flatten(1)            
-        out = self.dropout(out)
+        if self.head_type == "dirichlet":
+            out = torch.cat([h(f) for h in self.heads], dim=-1) #multiple ehad for multiple questions
+            return F.softplus(out) + 1e-2    
+        
         out = self.fc(out)              
         return out
 
-    def default_head(self,x):
-        ''' Default head for the model.'''
-        out = self.avgpool(x)          
-        out = out.flatten(1)            
-        out = self.dropout(out)
-        out = self.fc(out)              
-        return out
-
-    def dirichlet_head(self,x,n_classes):
-        """Dirlchlet head output dirichlet alphas for uncertainty estimation. Trained for voting classification
-        
-        Args:
-            x (torch.Tensor): Input tensor to the head.
-            n_classes (int): Number of classes for the classification task.
-        """
-        self.heads = nn.ModuleList([nn.Linear(2048, n_classes) for _ in range(n_classes)])
-        
+   
